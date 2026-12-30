@@ -1,0 +1,38 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: hadimart-postgres
+    environment:
+      POSTGRES_USER: hadimart
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hadimart_local_only}
+      POSTGRES_DB: hadimart
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hadimart -d hadimart"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./backend
+    env_file:
+      - .env.example
+    environment:
+      ENV: staging
+      DEV_OTP_ECHO: "false"
+      DATABASE_URL: postgresql+psycopg://hadimart:${POSTGRES_PASSWORD:-hadimart_local_only}@postgres:5432/hadimart
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/app/uploads
+
+volumes:
+  pgdata:
+  uploads:
