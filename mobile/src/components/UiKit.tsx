@@ -364,11 +364,20 @@ export function BottomSheet({
   useEffect(() => {
     const prevBodyOverflow = document.body.style.overflow;
     const prevHtmlOverflow = document.documentElement.style.overflow;
+    const scrollContainers = Array.from(document.querySelectorAll<HTMLElement>('.app-scroll'));
+    const prevScrollOverflows = scrollContainers.map((el) => el.style.overflow);
+
     document.body.style.overflow = 'hidden';
     document.documentElement.style.overflow = 'hidden';
+    scrollContainers.forEach((el) => {
+      el.style.overflow = 'hidden';
+    });
     return () => {
       document.body.style.overflow = prevBodyOverflow;
       document.documentElement.style.overflow = prevHtmlOverflow;
+      scrollContainers.forEach((el, i) => {
+        el.style.overflow = prevScrollOverflows[i] || '';
+      });
     };
   }, []);
 
