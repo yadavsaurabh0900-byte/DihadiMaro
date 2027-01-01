@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, BackgroundTasks, Depends
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -347,6 +347,7 @@ def get_worker_public_profile(
 @router.post("/profile/verify-email/request")
 def request_any_email_verify(
     payload: dict,
+    background_tasks: BackgroundTasks,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -366,8 +367,14 @@ def request_any_email_verify(
         user.worker_profile.email = email
         user.worker_profile.email_verified = False
 
+    settings = get_settings()
     code = generate_otp_code()
-    sent_real = send_email_otp(email, code)
+    smtp_configured = bool(settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD)
+    if smtp_configured:
+        background_tasks.add_task(send_email_otp, email, code)
+        sent_real = True
+    else:
+        sent_real = send_email_otp(email, code)
     ch = OtpChallenge(
         phone=f"email:{user.id}:{email}",
         otp_hash=hash_otp(f"email:{user.id}:{email}", code),
@@ -375,7 +382,6 @@ def request_any_email_verify(
     )
     db.add(ch)
     db.commit()
-    settings = get_settings()
     resp = {
         "ok": True,
         "email": email,

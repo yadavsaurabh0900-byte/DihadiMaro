@@ -1,5 +1,6 @@
 const ACCESS_KEY = 'hadimart_access_token';
 const REFRESH_KEY = 'hadimart_refresh_token';
+const API_ORIGIN = ((import.meta as any).env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
 export class ApiError extends Error {
   code: string;
@@ -25,10 +26,19 @@ export function clearTokens(): void {
   localStorage.removeItem(REFRESH_KEY);
 }
 
-export function getCached<T>(key: string): T | null {
+export function getCached<T>(key: string, maxAgeMs = 15 * 60 * 1000): T | null {
   try {
     const raw = localStorage.getItem(`hm_cache_${key}`);
-    return raw ? (JSON.parse(raw) as T) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && '__ts' in parsed && 'data' in parsed) {
+      if (Date.now() - parsed.__ts > maxAgeMs) {
+        localStorage.removeItem(`hm_cache_${key}`);
+        return null;
+      }
+      return parsed.data as T;
+    }
+    return parsed as T;
   } catch {
     return null;
   }
@@ -36,9 +46,24 @@ export function getCached<T>(key: string): T | null {
 
 export function setCached<T>(key: string, value: T): void {
   try {
-    localStorage.setItem(`hm_cache_${key}`, JSON.stringify(value));
+    localStorage.setItem(`hm_cache_${key}`, JSON.stringify({ __ts: Date.now(), data: value }));
   } catch {
     // ignore storage quota errors
+  }
+}
+
+export function invalidateAppCaches(): void {
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('hm_cache_') && k !== 'hm_cache_me') {
+        toRemove.push(k);
+      }
+    }
+    toRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore
   }
 }
 
@@ -53,7 +78,7 @@ async function tryRefresh(): Promise<boolean> {
   const refresh = localStorage.getItem(REFRESH_KEY);
   if (!refresh) return false;
   try {
-    const res = await fetch('/api/v1/auth/refresh', {
+    const res = await fetch(`${API_ORIGIN}/api/v1/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refresh }),
@@ -90,11 +115,11 @@ export async function apiFetch<T>(
   }
 
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+  const timeoutId = window.setTimeout(() => controller.abort(), 25000);
 
   let res: Response;
   try {
-    res = await fetch(`/api/v1${path}`, { ...fetchOpts, headers, signal: controller.signal });
+    res = await fetch(`${API_ORIGIN}/api/v1${path}`, { ...fetchOpts, headers, signal: controller.signal });
   } catch (err: any) {
     window.clearTimeout(timeoutId);
     if (retriesLeft > 0) {
@@ -102,12 +127,13 @@ export async function apiFetch<T>(
       return apiFetch<T>(path, { ...options, retriesLeft: retriesLeft - 1 });
     }
     const isTimeout = err?.name === 'AbortError';
+    const target = API_ORIGIN || window.location.origin;
     throw new ApiError(
       0,
-      'NETWORK_ERROR',
+      isTimeout ? 'TIMEOUT_ERROR' : 'NETWORK_ERROR',
       isTimeout
-        ? 'Connection is slow. Please check your network and try again.'
-        : 'Could not reach the server. Check your internet and try again.',
+        ? `Request timed out reaching ${target}/api/v1${path}.`
+        : `Network error reaching ${target}: ${err?.message || 'Failed to fetch'}`,
     );
   } finally {
     window.clearTimeout(timeoutId);
@@ -143,18 +169,24 @@ export async function apiFetch<T>(
       'Something went wrong. Please try again.';
     throw new ApiError(res.status, errObj?.code || `HTTP_${res.status}`, message);
   }
+  if (method !== 'GET' && !path.startsWith('/auth/')) {
+    invalidateAppCaches();
+  }
   return json as T;
 }
 
 export function resolveMediaUrl(url?: string | null): string {
   if (!url) return '';
-  if (url.startsWith('http://127.0.0.1:8000/')) {
-    return url.slice('http://127.0.0.1:8000'.length);
+  let path = url;
+  if (path.startsWith('http://127.0.0.1:8000/')) {
+    path = path.slice('http://127.0.0.1:8000'.length);
+  } else if (path.startsWith('http://localhost:8000/')) {
+    path = path.slice('http://localhost:8000'.length);
   }
-  if (url.startsWith('http://localhost:8000/')) {
-    return url.slice('http://localhost:8000'.length);
+  if (API_ORIGIN && path.startsWith('/')) {
+    return `${API_ORIGIN}${path}`;
   }
-  return url;
+  return path;
 }
 
 export async function uploadJobPhoto(file: File): Promise<{ id: string; url: string }> {

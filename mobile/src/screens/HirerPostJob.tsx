@@ -1,11 +1,18 @@
 import React, { useEffect, useState } from 'react';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Camera, CheckCircle2, Info, MapPin, Mic, MicOff, Trash2, X } from 'lucide-react';
+
+const NativeSpeech = registerPlugin<{
+  listen: () => Promise<{ text: string }>;
+  stop: () => Promise<void>;
+}>('NativeSpeech');
 import { apiFetch, resolveMediaUrl, uploadJobPhoto } from '../api/client';
 import { Translations } from '../i18n/strings';
 import { DurationUnit, UserMe } from '../types';
 import { DirectPayNotice, ErrorBanner } from '../components/UiKit';
 
-const DRAFT_KEY = 'hadimart_job_draft_v1';
+const LEGACY_DRAFT_KEY = 'hadimart_job_draft_v1';
+const getDraftKey = (userId: string) => `hadimart_job_draft_${userId}`;
 
 interface UploadedPhoto {
   id: string;
@@ -52,18 +59,24 @@ export function HirerPostJob({
   const [error, setError] = useState<string | null>(null);
   const [draftRestored, setDraftRestored] = useState(false);
 
+  const draftKey = getDraftKey(user.id);
+
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(DRAFT_KEY);
+      // Remove legacy shared draft key so old photos never leak across hirer accounts
+      localStorage.removeItem(LEGACY_DRAFT_KEY);
+      const raw = sessionStorage.getItem(draftKey);
       if (!raw) return;
       const d = JSON.parse(raw);
-      if (d.title || d.description) {
+      if (d.title || d.description || (Array.isArray(d.photos) && d.photos.length > 0)) {
         setTitle(d.title || '');
         setDescription(d.description || '');
         setWorkersRequired(d.workersRequired || '1');
         setDurationValue(d.durationValue || '1');
         setDurationUnit(d.durationUnit || 'DAYS');
         setWagePerDay(d.wagePerDay || '700');
+        if (d.preferredRegion) setPreferredRegion(d.preferredRegion);
+        if (Array.isArray(d.photos)) setPhotos(d.photos);
         setApproximateArea(d.approximateArea || user.hirer_profile?.service_area || '');
         setExactAddress(d.exactAddress || '');
         setDraftRestored(true);
@@ -71,26 +84,57 @@ export function HirerPostJob({
     } catch {
       // ignore
     }
-  }, [user.hirer_profile?.service_area]);
+  }, [draftKey, user.hirer_profile?.service_area]);
 
   useEffect(() => {
-    if (!title && !description && !exactAddress) return;
-    localStorage.setItem(
-      DRAFT_KEY,
-      JSON.stringify({
-        title,
-        description,
-        workersRequired,
-        durationValue,
-        durationUnit,
-        wagePerDay,
-        approximateArea,
-        exactAddress,
-      }),
-    );
-  }, [title, description, workersRequired, durationValue, durationUnit, wagePerDay, approximateArea, exactAddress]);
+    if (!title && !description && !exactAddress && photos.length === 0) return;
+    try {
+      sessionStorage.setItem(
+        draftKey,
+        JSON.stringify({
+          title,
+          description,
+          workersRequired,
+          durationValue,
+          durationUnit,
+          wagePerDay,
+          preferredRegion,
+          photos,
+          approximateArea,
+          exactAddress,
+        }),
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [draftKey, title, description, workersRequired, durationValue, durationUnit, wagePerDay, preferredRegion, photos, approximateArea, exactAddress]);
 
-  function startVoiceDescription() {
+  async function startVoiceDescription() {
+    if (Capacitor.isNativePlatform()) {
+      if (listening) {
+        setListening(false);
+        void NativeSpeech.stop().catch(() => {});
+        return;
+      }
+      setListening(true);
+      try {
+        const res = await NativeSpeech.listen();
+        const transcript = (res?.text || '').trim();
+        if (transcript) {
+          setDescription((prev) => (prev ? `${prev} ${transcript}` : transcript).slice(0, 1000));
+          onToast('Voice added to description!');
+        }
+      } catch (err: any) {
+        const msg = err?.message || '';
+        if (msg && msg !== 'Cancelled') {
+          onToast(msg);
+        }
+      } finally {
+        setListening(false);
+      }
+      return;
+    }
+
     if (listening && recRef.current) {
       recRef.current.stop();
       setListening(false);
@@ -296,7 +340,8 @@ export function HirerPostJob({
           publish: true,
         }),
       });
-      localStorage.removeItem(DRAFT_KEY);
+      sessionStorage.removeItem(draftKey);
+      localStorage.removeItem(LEGACY_DRAFT_KEY);
       setTitle('');
       setDescription('');
       setPhotos([]);
@@ -328,7 +373,8 @@ export function HirerPostJob({
             type="button"
             className="btn btn-ghost btn-sm"
             onClick={() => {
-              localStorage.removeItem(DRAFT_KEY);
+              sessionStorage.removeItem(draftKey);
+      localStorage.removeItem(LEGACY_DRAFT_KEY);
               setTitle('');
               setDescription('');
               setExactAddress('');
@@ -363,8 +409,19 @@ export function HirerPostJob({
             <label htmlFor="job-desc">{t.workDescLabel}</label>
             <button
               type="button"
-              className={`btn btn-sm ${listening ? 'btn-saffron' : 'btn-secondary'}`}
-              style={{ minHeight: 34, padding: '0 10px' }}
+              className={`btn btn-sm ${listening ? '' : 'btn-secondary'}`}
+              style={{
+                minHeight: 34,
+                padding: '0 12px',
+                ...(listening
+                  ? {
+                      background: '#10B981',
+                      color: '#fff',
+                      borderColor: '#059669',
+                      boxShadow: '0 0 0 4px rgba(16, 185, 129, 0.25)',
+                    }
+                  : {}),
+              }}
               onClick={startVoiceDescription}
             >
               {listening ? <MicOff size={14} /> : <Mic size={14} />}

@@ -1,6 +1,7 @@
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, Request
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -26,6 +27,7 @@ from app.services.otp_sender import send_email_otp, send_sms_otp
 from app.services.serializers import serialize_user_me
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
+_google_http = httpx.Client(timeout=8.0)
 
 
 def _issue_session(db: Session, user: User) -> dict:
@@ -59,7 +61,7 @@ def _normalize_email(raw: str) -> str:
 
 
 @router.post("/otp/request")
-def request_otp(payload: OtpRequestIn, request: Request, db: Session = Depends(get_db)):
+def request_otp(payload: OtpRequestIn, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     settings = get_settings()
     raw_id = payload.identifier or payload.phone or ""
     try:
@@ -79,7 +81,12 @@ def request_otp(payload: OtpRequestIn, request: Request, db: Session = Depends(g
         raise AppError(403, "ADMIN_USE_PASSWORD", "Please use the Admin Console sign-in.")
 
     code = generate_otp_code()
-    sent_real = send_email_otp(email, code)
+    smtp_configured = bool(settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD)
+    if smtp_configured:
+        background_tasks.add_task(send_email_otp, email, code)
+        sent_real = True
+    else:
+        sent_real = send_email_otp(email, code)
 
     challenge = OtpChallenge(
         phone=email,
@@ -248,14 +255,11 @@ def verify_otp(payload: OtpVerifyIn, db: Session = Depends(get_db)):
 @router.post("/google")
 def google_sign_in(payload: GoogleAuthIn, db: Session = Depends(get_db)):
     """Verify Google Identity Services ID token and sign in / register user."""
-    import httpx
-
     settings = get_settings()
     try:
-        resp = httpx.get(
+        resp = _google_http.get(
             "https://oauth2.googleapis.com/tokeninfo",
             params={"id_token": payload.id_token},
-            timeout=10,
         )
     except Exception:
         raise AppError(502, "GOOGLE_VERIFY_FAILED", "Could not reach Google verification service.")

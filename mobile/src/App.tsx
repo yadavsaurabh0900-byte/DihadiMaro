@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BarChart3, Bell, Briefcase, CheckCircle2, Compass, IndianRupee, PlusCircle, UserCheck, WifiOff, X } from 'lucide-react';
-import { apiFetch, clearTokens, getAccessToken, getCached, setCached } from './api/client';
+import { apiFetch, clearTokens, getAccessToken, getCached, invalidateAppCaches, setCached } from './api/client';
 import { Locale, STRINGS } from './i18n/strings';
 import { NotificationItem, UserMe } from './types';
 import { BottomSheet, BrandMark, BrandWordmark, DihadiDhundhoIcon, DihadiGraphIcon, RaviKisanIcon } from './components/UiKit';
@@ -9,13 +9,13 @@ import { WorkerFeed } from './screens/WorkerFeed';
 import { HirerPostJob } from './screens/HirerPostJob';
 import { MyWork } from './screens/MyWork';
 import { ProfileSettings } from './screens/ProfileSettings';
+import { ensureNativeNotificationPermission, showNativeNotification } from './utils/nativeNotifications';
 
 type Tab = 'home' | 'work' | 'profile';
 
 export function App() {
   const [locale, setLocale] = useState<Locale>(() => (localStorage.getItem('hadimart_locale') === 'hi' ? 'hi' : 'en'));
-  const [user, setUser] = useState<UserMe | null>(null);
-  const [booting, setBooting] = useState(true);
+  const [user, setUser] = useState<UserMe | null>(() => (getAccessToken() ? getCached<UserMe>('me') : null));
   const [tab, setTab] = useState<Tab>('home');
   const [toast, setToast] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() => navigator.onLine);
@@ -55,15 +55,7 @@ export function App() {
 
   useEffect(() => {
     const token = getAccessToken();
-    if (!token) {
-      setBooting(false);
-      return;
-    }
-    const cachedMe = getCached<UserMe>('me');
-    if (cachedMe) {
-      setUser(cachedMe);
-      setBooting(false);
-    }
+    if (!token) return;
     apiFetch<UserMe>('/me')
       .then((u) => {
         setUser(u);
@@ -73,9 +65,11 @@ export function App() {
         }
       })
       .catch((err) => {
-        if (err?.status === 401) clearTokens();
-      })
-      .finally(() => setBooting(false));
+        if (err?.status === 401) {
+          clearTokens();
+          setUser(null);
+        }
+      });
   }, []);
 
   async function openNotifications() {
@@ -103,13 +97,14 @@ export function App() {
     }
   }
 
-  // Poll notifications in background and trigger pop-up banner for newly arrived unread items
+  // Poll notifications in background and trigger pop-up banner + Android shade notification for newly arrived unread items
   useEffect(() => {
     if (!user) {
       notifInitRef.current = false;
       seenNotifIdsRef.current.clear();
       return;
     }
+    void ensureNativeNotificationPermission();
     let cancelled = false;
     async function pollNotifications() {
       try {
@@ -127,6 +122,7 @@ export function App() {
           res.items.forEach((n) => seenNotifIdsRef.current.add(n.id));
           if (newestUnread) {
             setPopupNotif(newestUnread);
+            void showNativeNotification(newestUnread);
           }
         }
       } catch {
@@ -149,29 +145,31 @@ export function App() {
     return () => window.clearTimeout(id);
   }, [popupNotif]);
 
-  async function handleLogout() {
+  function handleLogout() {
+    const token = getAccessToken();
+    clearTokens();
+    invalidateAppCaches();
+    localStorage.removeItem('hm_cache_me');
+    // Clear any per-user job draft photos so they never leak to another account
     try {
-      await apiFetch('/auth/logout', { method: 'POST' });
+      Object.keys(sessionStorage)
+        .filter((k) => k.startsWith('hadimart_job_draft_'))
+        .forEach((k) => sessionStorage.removeItem(k));
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith('hadimart_job_draft_'))
+        .forEach((k) => localStorage.removeItem(k));
     } catch {
       // ignore
     }
-    clearTokens();
-    localStorage.removeItem('hm_cache_me');
-    localStorage.removeItem('hm_cache_feed');
     setUser(null);
     setTab('home');
-  }
-
-  if (booting) {
-    return (
-      <div className="shell-backdrop">
-        <div className="app-frame" style={{ justifyContent: 'center', alignItems: 'center', gap: 12 }}>
-          <BrandMark size={64} />
-          <BrandWordmark height={26} />
-          <div className="small muted">{t.loading}</div>
-        </div>
-      </div>
-    );
+    if (token) {
+      const origin = ((import.meta as any).env?.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+      void fetch(`${origin}/api/v1/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
   }
 
   if (!user) {
@@ -242,24 +240,26 @@ export function App() {
               <span>You are offline. Showing saved data until connection returns.</span>
             </div>
           )}
-          {tab === 'home' && isWorker && (
-            <WorkerFeed user={user} t={t} locale={locale} onToast={showToast} onOpenMyWork={() => setTab('work')} />
-          )}
-          {tab === 'home' && !isWorker && (
-            <HirerPostJob user={user} t={t} onToast={showToast} onCreated={() => setTab('work')} />
-          )}
-          {tab === 'work' && <MyWork user={user} t={t} locale={locale} onToast={showToast} />}
-          {tab === 'profile' && (
-            <ProfileSettings
-              user={user}
-              t={t}
-              locale={locale}
-              onToggleLocale={handleToggleLocale}
-              onUserUpdated={setUser}
-              onLogout={() => void handleLogout()}
-              onToast={showToast}
-            />
-          )}
+          <div key={tab} className="tab-view">
+            {tab === 'home' && isWorker && (
+              <WorkerFeed user={user} t={t} locale={locale} onToast={showToast} onOpenMyWork={() => setTab('work')} />
+            )}
+            {tab === 'home' && !isWorker && (
+              <HirerPostJob user={user} t={t} onToast={showToast} onCreated={() => setTab('work')} />
+            )}
+            {tab === 'work' && <MyWork user={user} t={t} locale={locale} onToast={showToast} />}
+            {tab === 'profile' && (
+              <ProfileSettings
+                user={user}
+                t={t}
+                locale={locale}
+                onToggleLocale={handleToggleLocale}
+                onUserUpdated={setUser}
+                onLogout={() => void handleLogout()}
+                onToast={showToast}
+              />
+            )}
+          </div>
         </main>
 
         <nav className="bottom-nav" aria-label="Main Navigation">

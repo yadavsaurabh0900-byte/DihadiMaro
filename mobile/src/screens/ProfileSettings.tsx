@@ -15,7 +15,7 @@ import {
   Star,
   UserCheck,
 } from 'lucide-react';
-import { apiFetch, uploadJobPhoto } from '../api/client';
+import { apiFetch, getCached, resolveMediaUrl, setCached, uploadJobPhoto } from '../api/client';
 import { Locale, Translations } from '../i18n/strings';
 import { BookingItem, JobItem, UserMe } from '../types';
 import {
@@ -96,31 +96,56 @@ export function ProfileSettings({
   const [graphBookings, setGraphBookings] = useState<BookingItem[]>([]);
   const [publishedJobs, setPublishedJobs] = useState<JobItem[]>([]);
   const [graphReviews, setGraphReviews] = useState<any[]>([]);
+  const [graphSummary, setGraphSummary] = useState<any>(null);
   const [graphLoading, setGraphLoading] = useState(false);
   const [expandedWorkId, setExpandedWorkId] = useState<string | null>(null);
 
+  // Refresh /me on Pehchan tab mount so ratings, completed counts, and reviews are always fresh
+  useEffect(() => {
+    apiFetch<UserMe>('/me')
+      .then((fresh) => {
+        onUserUpdated(fresh);
+        setCached('me', fresh);
+      })
+      .catch(() => {});
+  }, [onUserUpdated]);
+
   useEffect(() => {
     if (!showGraphDrawer) return;
-    setGraphLoading(true);
+    const cacheKey = isWorker ? `pehchan_worker_${user.id}` : `pehchan_hirer_${user.id}`;
+    const cached = getCached<{ bookings?: BookingItem[]; jobs?: JobItem[]; reviews: any[]; summary?: any }>(cacheKey, 60 * 1000);
+    if (cached) {
+      if (isWorker && cached.bookings) setGraphBookings(cached.bookings);
+      if (!isWorker && cached.jobs) setPublishedJobs(cached.jobs);
+      setGraphReviews(cached.reviews || []);
+      if (cached.summary) setGraphSummary(cached.summary);
+      setGraphLoading(false);
+    } else {
+      setGraphLoading(true);
+    }
     if (isWorker) {
       Promise.all([
         apiFetch<{ items: BookingItem[] }>('/me/bookings'),
-        apiFetch<{ items: any[] }>(`/workers/${user.id}/reviews`),
+        apiFetch<{ summary?: any; items: any[] }>(`/workers/${user.id}/reviews`),
       ])
         .then(([b, r]) => {
           setGraphBookings(b.items);
           setGraphReviews(r.items);
+          if (r.summary) setGraphSummary(r.summary);
+          setCached(cacheKey, { bookings: b.items, reviews: r.items, summary: r.summary });
         })
         .catch(() => {})
         .finally(() => setGraphLoading(false));
     } else {
       Promise.all([
         apiFetch<{ items: JobItem[] }>('/jobs/mine'),
-        apiFetch<{ items: any[] }>(`/hirers/${user.id}/reviews`),
+        apiFetch<{ summary?: any; items: any[] }>(`/hirers/${user.id}/reviews`),
       ])
         .then(([j, r]) => {
           setPublishedJobs(j.items);
           setGraphReviews(r.items);
+          if (r.summary) setGraphSummary(r.summary);
+          setCached(cacheKey, { jobs: j.items, reviews: r.items, summary: r.summary });
         })
         .catch(() => {})
         .finally(() => setGraphLoading(false));
@@ -265,7 +290,7 @@ export function ProfileSettings({
   }
 
   const complaintChoices = isWorker ? SUPPORT_OPTIONS.WORKER : SUPPORT_OPTIONS.HIRER;
-  const ratingSummary = isWorker ? user.worker_profile?.rating_summary : user.hirer_profile?.rating_summary;
+  const ratingSummary = graphSummary || (isWorker ? user.worker_profile?.rating_summary : user.hirer_profile?.rating_summary);
   const completedList = graphBookings.filter((b) => b.status === 'COMPLETED');
 
   return (
@@ -326,7 +351,9 @@ export function ProfileSettings({
           </div>
           <div className="row wrap" style={{ gap: 6, marginTop: 4 }}>
             <span className={`chip ${isWorker ? 'chip-teal' : 'chip-saffron'}`}>
-              {isWorker ? t.majdoorBadge : t.hirerBadge}
+              {ratingSummary && ratingSummary.review_count > 0 && ratingSummary.average_rating
+                ? `★ ${Math.round(ratingSummary.average_rating)} Star ${isWorker ? t.majdoorBadge : t.hirerBadge}`
+                : (isWorker ? t.majdoorBadge : t.hirerBadge)}
             </span>
             <PhoneVerifiedTag verified={user.phone_verified} />
           </div>
@@ -470,16 +497,16 @@ export function ProfileSettings({
                   <div style={{ fontSize: 16, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {currentName}
                   </div>
-                  <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                  <div className="row wrap" style={{ gap: 6, marginTop: 4 }}>
                     <Star size={16} color="#F59E0B" fill="#F59E0B" />
                     <span style={{ fontSize: 15, fontWeight: 700 }}>
-                      {ratingSummary && !ratingSummary.is_new && ratingSummary.average_rating
-                        ? `${ratingSummary.average_rating.toFixed(1)} / 5`
+                      {ratingSummary && ratingSummary.review_count > 0 && ratingSummary.average_rating
+                        ? `${Math.round(ratingSummary.average_rating)} Star ${isWorker ? t.majdoorBadge : t.hirerBadge}`
                         : (isWorker ? t.newWorker : t.newHirer)}
                     </span>
-                    {ratingSummary && ratingSummary.review_count > 0 && (
-                      <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)' }}>
-                        ({ratingSummary.review_count} reviews)
+                    {ratingSummary && ratingSummary.review_count > 0 && ratingSummary.average_rating && (
+                      <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.75)' }}>
+                        ({ratingSummary.average_rating.toFixed(1)} · {ratingSummary.review_count} {ratingSummary.review_count === 1 ? 'review' : 'reviews'})
                       </span>
                     )}
                   </div>

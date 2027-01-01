@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = f"sqlite:///{(BASE_DIR / 'hadimart_dev.db').as_posix()}"
 
     CORS_ORIGINS: str = (
+        "https://localhost,http://localhost,"
         "http://localhost:5173,http://localhost:5174,"
         "http://127.0.0.1:5173,http://127.0.0.1:5174,"
         "http://localhost:4173,http://localhost:4174"
@@ -62,7 +63,7 @@ class Settings(BaseSettings):
     BHAAV_MAX_INCREASE_PCT: int = 50
     BHAAV_STEP_INR: int = 10
     JOB_EXPIRY_DAYS: int = 14
-    REVIEW_MIN_THRESHOLD: int = 3
+    REVIEW_MIN_THRESHOLD: int = 1
     MAX_WORKERS_INDIVIDUAL: int = 10
     MAX_WORKERS_CONTRACTOR: int = 100
     MAX_JOB_PHOTOS: int = 5

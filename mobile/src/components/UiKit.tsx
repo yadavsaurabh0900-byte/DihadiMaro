@@ -225,24 +225,34 @@ export function StatusChip({ status, t }: { status: string; t: Translations }) {
   return <span className="chip chip-neutral">{status}</span>;
 }
 
+export function formatStarLabel(rating: RatingSummary, roleLabel?: 'Majdoor' | 'Hirer'): string {
+  const avg = rating.average_rating ?? 0;
+  const rounded = Math.round(avg);
+  return roleLabel ? `${rounded} Star ${roleLabel}` : `${rounded} Star`;
+}
+
 export function RatingBadge({
   rating,
   fallbackLabel,
+  roleLabel,
 }: {
   rating?: RatingSummary | null;
   fallbackLabel: string;
+  roleLabel?: 'Majdoor' | 'Hirer';
 }) {
-  if (!rating || rating.is_new) {
+  if (!rating || rating.review_count === 0 || rating.average_rating === null || rating.average_rating === undefined) {
     return (
-      <span className="chip chip-neutral" title="Average shown after 3+ completed reviews">
+      <span className="chip chip-neutral" title="New — no reviews yet">
         <Star size={12} /> {fallbackLabel}
         {rating && rating.completed_jobs > 0 ? ` · ${rating.completed_jobs} done` : ''}
       </span>
     );
   }
+  const rounded = Math.round(rating.average_rating);
   return (
-    <span className="chip chip-warning">
-      <Star size={12} fill="currentColor" /> {rating.average_rating?.toFixed(1)} ({rating.review_count})
+    <span className="chip chip-warning" title={`Average: ${rating.average_rating.toFixed(1)}/5 from ${rating.review_count} review(s)`}>
+      <Star size={12} fill="currentColor" />{' '}
+      {roleLabel ? `${rounded} Star ${roleLabel}` : `${rounded} Star (${rating.review_count})`}
     </span>
   );
 }

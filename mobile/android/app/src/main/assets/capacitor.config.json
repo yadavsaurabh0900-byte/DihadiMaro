@@ -1,0 +1,11 @@
+{
+	"appId": "com.dihadimaro.app",
+	"appName": "DihadiMaro",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "http"
+	},
+	"android": {
+		"allowMixedContent": true
+	}
+}

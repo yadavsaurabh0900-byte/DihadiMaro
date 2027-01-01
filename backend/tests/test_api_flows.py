@@ -181,8 +181,38 @@ def test_individual_bhaav_lagao_and_location_privacy_end_to_end(client: TestClie
     ).status_code == 409
 
     summary = client.get(f"/api/v1/workers/{worker['user']['id']}/reviews", headers=_headers(hirer)).json()["summary"]
-    assert summary["is_new"] is True
-    assert summary["display_label"] == "New worker"
+    assert summary["is_new"] is False
+    assert summary["average_rating"] == 5.0
+    assert summary["rounded_rating"] == 5
+    assert summary["display_label"] == "5 Star Worker"
+
+    # Fetch, edit (within 24h), and delete own review
+    my_rev = client.get(f"/api/v1/bookings/{booking_id}/my-review", headers=_headers(hirer))
+    assert my_rev.status_code == 200
+    assert my_rev.json()["comment"] == "Great work"
+    assert my_rev.json()["can_edit"] is True
+
+    # Other party cannot read/edit/delete someone else's review
+    assert client.get(f"/api/v1/bookings/{booking_id}/my-review", headers=_headers(worker)).status_code == 404
+
+    edited = client.patch(
+        f"/api/v1/bookings/{booking_id}/reviews",
+        headers=_headers(hirer),
+        json={"rating": 4, "tags": ["Punctuality"], "comment": "Good work"},
+    )
+    assert edited.status_code == 200
+    assert edited.json()["rating"] == 4
+    assert edited.json()["comment"] == "Good work"
+    summary_after_edit = client.get(f"/api/v1/workers/{worker['user']['id']}/reviews", headers=_headers(hirer)).json()["summary"]
+    assert summary_after_edit["average_rating"] == 4.0
+    assert summary_after_edit["rounded_rating"] == 4
+
+    deleted = client.delete(f"/api/v1/bookings/{booking_id}/reviews", headers=_headers(hirer))
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
+    summary_after_del = client.get(f"/api/v1/workers/{worker['user']['id']}/reviews", headers=_headers(hirer)).json()["summary"]
+    assert summary_after_del["is_new"] is True
+    assert summary_after_del["review_count"] == 0
 
 
 def test_contractor_no_bargaining_and_zero_overbooking(client: TestClient):

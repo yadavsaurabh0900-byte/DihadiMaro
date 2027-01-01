@@ -14,6 +14,7 @@ from app.models.enums import ApplicationStatus, BookingStatus, JobStatus, UserRo
 from app.schemas.api import BookingCodeIn, ReasonIn
 from app.services.helpers import notify, write_audit
 from app.services.idempotency import get_cached_response, save_cached_response
+from app.services.ratings import invalidate_rating_cache
 from app.services.serializers import CONFIRMED_BOOKING_STATUSES, serialize_booking
 
 router = APIRouter(tags=["Bookings"])
@@ -288,6 +289,9 @@ def mark_booking_complete(
 
     write_audit(db, user.id, "BOOKING_MARKED_COMPLETE", "BOOKING", booking.id, {"status": booking.status.value})
     db.commit()
+    if booking.status == BookingStatus.COMPLETED:
+        invalidate_rating_cache(booking.worker_id)
+        invalidate_rating_cache(booking.hirer_id)
     return serialize_booking(db, booking, user)
 
 

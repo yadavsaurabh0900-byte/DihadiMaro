@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import {
   ArrowLeft,
   Globe,
@@ -16,6 +17,10 @@ import { BrandMark, BrandWordmark, ErrorBanner } from '../components/UiKit';
 type Step = 'splash' | 'role' | 'otp';
 
 const GOOGLE_CLIENT_ID = (import.meta as any).env?.VITE_GOOGLE_CLIENT_ID || '';
+const IS_NATIVE_ANDROID = Capacitor.isNativePlatform();
+const NativeGoogleAuth = registerPlugin<{
+  signIn: (opts: { serverClientId: string }) => Promise<{ idToken: string; email?: string; displayName?: string }>;
+}>('NativeGoogleAuth');
 
 export function OnboardingAuth({
   t,
@@ -52,9 +57,9 @@ export function OnboardingAuth({
     return () => window.clearInterval(id);
   }, [resendTimer]);
 
-  // Load Google Identity Services button when on OTP/login step if configured
+  // Load Google Identity Services button when on web (native Android uses NativeGoogleAuth plugin)
   useEffect(() => {
-    if (step !== 'otp' || challengeId || !GOOGLE_CLIENT_ID) return;
+    if (IS_NATIVE_ANDROID || step !== 'otp' || challengeId || !GOOGLE_CLIENT_ID) return;
     const scriptId = 'google-gsi-script';
     const initGsi = () => {
       const g = (window as any).google?.accounts?.id;
@@ -101,6 +106,32 @@ export function OnboardingAuth({
     s.onload = initGsi;
     document.body.appendChild(s);
   }, [step, challengeId, role, onAuthenticated]);
+
+  async function handleNativeGoogleSignIn() {
+    if (!GOOGLE_CLIENT_ID) {
+      setError('Set VITE_GOOGLE_CLIENT_ID in mobile/.env to enable Google Sign-In.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await NativeGoogleAuth.signIn({ serverClientId: GOOGLE_CLIENT_ID });
+      const res = await apiFetch<{ access_token: string; refresh_token: string; user: UserMe }>('/auth/google', {
+        method: 'POST',
+        body: JSON.stringify({ id_token: result.idToken, role: role || 'WORKER' }),
+      });
+      setTokens(res.access_token, res.refresh_token);
+      onAuthenticated(res.user);
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      if (msg === 'CANCELLED' || msg.includes('12501') || msg.toLowerCase().includes('cancelled')) {
+        return;
+      }
+      setError(msg || 'Google Sign-In failed. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function autoDetectArea() {
     setFetchingGps(true);
@@ -494,7 +525,28 @@ export function OnboardingAuth({
                   <div className="divider" style={{ flex: 1 }} />
                 </div>
 
-                {GOOGLE_CLIENT_ID ? (
+                {GOOGLE_CLIENT_ID && IS_NATIVE_ANDROID ? (
+                  <button
+                    type="button"
+                    className="btn btn-block"
+                    disabled={busy}
+                    style={{
+                      background: 'linear-gradient(180deg, #ffffff 0%, #f8fafc 100%)',
+                      color: '#0F1E2E',
+                      border: '1.5px solid #cbd5e1',
+                      borderRadius: 999,
+                      boxShadow: '0 6px 18px rgba(15, 30, 46, 0.08)',
+                      fontWeight: 700,
+                      minHeight: 48,
+                    }}
+                    onClick={() => void handleNativeGoogleSignIn()}
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                      <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.2-1.4 3.6-5.4 3.6-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.1 14.6 2 12 2 6.5 2 2 6.5 2 12s4.5 10 10 10c5.8 0 9.6-4.1 9.6-9.8 0-.7-.1-1.2-.2-2H12z" />
+                    </svg>
+                    {t.continueGoogle}
+                  </button>
+                ) : GOOGLE_CLIENT_ID ? (
                   <div
                     style={{
                       display: 'flex',

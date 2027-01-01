@@ -63,6 +63,8 @@ export function WorkerFeed({
   const [detectedArea, setDetectedArea] = useState<string>('');
   const [sortBy, setSortBy] = useState<'nearby' | 'wage_desc'>('nearby');
   const [manualArea, setManualArea] = useState('');
+  const [draftArea, setDraftArea] = useState('');
+  const [validatingArea, setValidatingArea] = useState(false);
   const [locGranted, setLocGranted] = useState<boolean>(false);
   const [locPromptDismissed, setLocPromptDismissed] = useState<boolean>(() => localStorage.getItem('hadimart_loc_dismissed') === '1');
   const [showManualInput, setShowManualInput] = useState(false);
@@ -108,10 +110,23 @@ export function WorkerFeed({
         return (a.distance_km ?? 999999) - (b.distance_km ?? 999999);
       });
     } else {
-      copy.sort((a, b) => (a.distance_km ?? 999999) - (b.distance_km ?? 999999));
+      const areaTokens = (manualArea.trim() || detectedArea || user.worker_profile?.service_area || '')
+        .toLowerCase()
+        .split(/[\s,/]+/)
+        .filter((w) => w.length >= 3);
+      const areaMatchScore = (job: JobItem) => {
+        if (areaTokens.length === 0) return 0;
+        const jobArea = (job.approximate_area || '').toLowerCase();
+        return areaTokens.some((tok) => jobArea.includes(tok)) ? 1 : 0;
+      };
+      const effectiveDist = (job: JobItem) => {
+        if (job.distance_km !== null && job.distance_km !== undefined) return job.distance_km;
+        return areaMatchScore(job) ? 0.5 : 999999;
+      };
+      copy.sort((a, b) => effectiveDist(a) - effectiveDist(b));
     }
     return copy;
-  }, [jobs, sortBy]);
+  }, [jobs, sortBy, manualArea, detectedArea, user.worker_profile?.service_area]);
 
   useEffect(() => {
     void loadJobs();
@@ -433,17 +448,62 @@ export function WorkerFeed({
       </div>
 
       {showManualInput && (
-        <div className="card row" style={{ padding: 10 }}>
+        <div className="card row" style={{ padding: 10, gap: 8 }}>
           <input
             type="text"
             className="input"
-            style={{ minHeight: 42 }}
-            placeholder="Type area (e.g. Noida, Vaishali)"
-            value={manualArea}
-            onChange={(e) => setManualArea(e.target.value)}
+            style={{ minHeight: 42, flex: 1 }}
+            placeholder="Type area (e.g. Andheri, Mumbai)"
+            value={draftArea}
+            onChange={(e) => setDraftArea(e.target.value)}
           />
-          {manualArea && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setManualArea('')}>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            disabled={validatingArea || draftArea.trim().length < 2}
+            onClick={async () => {
+              const q = draftArea.trim();
+              if (q.length < 2) return;
+              setValidatingArea(true);
+              try {
+                const resp = await fetch(
+                  `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=in&q=${encodeURIComponent(q)}`,
+                  { signal: AbortSignal.timeout(5000) },
+                );
+                const results = await resp.json();
+                if (!Array.isArray(results) || results.length === 0) {
+                  onToast('Please enter a valid area or city name (e.g. Andheri, Mumbai).');
+                  return;
+                }
+                const place = results[0];
+                const lat = Number(place.lat);
+                const lon = Number(place.lon);
+                const label = (place.display_name || q).split(',').slice(0, 2).join(',').trim();
+                setManualArea(label || q);
+                setDraftArea(label || q);
+                if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
+                  setCoords({ lat, lng: lon });
+                }
+                setShowManualInput(false);
+                onToast(`Location updated to ${label || q}`);
+              } catch {
+                onToast('Could not verify address. Check internet and try again.');
+              } finally {
+                setValidatingArea(false);
+              }
+            }}
+          >
+            {validatingArea ? '...' : t.save}
+          </button>
+          {(draftArea || manualArea) && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setDraftArea('');
+                setManualArea('');
+              }}
+            >
               Clear
             </button>
           )}
@@ -519,7 +579,7 @@ export function WorkerFeed({
                       <span className="wage-unit">/day</span>
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--ink-500)', fontWeight: 500 }}>
-                      {t.rozKiMazdoori} · {t.rozKiMazdooriHelper}
+                      {t.rozKiMazdoori}
                     </div>
                   </div>
                   <div style={{ textAlign: 'right' }}>

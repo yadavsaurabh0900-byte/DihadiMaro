@@ -13,7 +13,7 @@ import {
   TrendingUp,
   Users,
 } from 'lucide-react';
-import { apiFetch, getCached, newIdempotencyKey, setCached } from '../api/client';
+import { apiFetch, getCached, invalidateAppCaches, newIdempotencyKey, setCached } from '../api/client';
 import { formatDuration, Locale, Translations } from '../i18n/strings';
 import { ApplicationItem, BookingItem, ExtraCode, JobItem, RatingSummary, UserMe } from '../types';
 import {
@@ -136,6 +136,7 @@ function WorkerDihadiGraph({ user, t, onToast }: { user: UserMe; t: Translations
   const [loading, setLoading] = useState(!cachedWorker);
   const [error, setError] = useState<string | null>(null);
   const [ratingBooking, setRatingBooking] = useState<BookingItem | null>(null);
+  const [viewReviewBooking, setViewReviewBooking] = useState<BookingItem | null>(null);
   const [cancelBooking, setCancelBooking] = useState<BookingItem | null>(null);
   const [reportTarget, setReportTarget] = useState<{ id: string; name: string } | null>(null);
 
@@ -312,6 +313,7 @@ function WorkerDihadiGraph({ user, t, onToast }: { user: UserMe; t: Translations
                 onMarkComplete={(code) => void markComplete(bk, code)}
                 onCancel={() => setCancelBooking(bk)}
                 onRate={() => setRatingBooking(bk)}
+                onViewReview={() => setViewReviewBooking(bk)}
                 onReport={() => setReportTarget({ id: bk.hirer.id, name: bk.hirer.display_name })}
               />
             ),
@@ -360,7 +362,28 @@ function WorkerDihadiGraph({ user, t, onToast }: { user: UserMe; t: Translations
           onClose={() => setRatingBooking(null)}
           onSubmitted={async () => {
             setRatingBooking(null);
+            invalidateAppCaches();
             onToast('Kaam Ki Rating submitted!');
+            await loadAll();
+          }}
+        />
+      )}
+      {viewReviewBooking && (
+        <ViewEditReviewSheet
+          bookingId={viewReviewBooking.id}
+          targetName={viewReviewBooking.hirer.display_name}
+          t={t}
+          onClose={() => setViewReviewBooking(null)}
+          onUpdated={async () => {
+            setViewReviewBooking(null);
+            invalidateAppCaches();
+            onToast('Review updated!');
+            await loadAll();
+          }}
+          onDeleted={async () => {
+            setViewReviewBooking(null);
+            invalidateAppCaches();
+            onToast('Review deleted.');
             await loadAll();
           }}
         />
@@ -426,6 +449,7 @@ function HirerDihadiGraph({
   const [hirerBargainApp, setHirerBargainApp] = useState<{ app: ApplicationItem; job: JobItem } | null>(null);
   const [editJob, setEditJob] = useState<JobItem | null>(null);
   const [ratingBooking, setRatingBooking] = useState<BookingItem | null>(null);
+  const [viewReviewBooking, setViewReviewBooking] = useState<BookingItem | null>(null);
   const [cancelBooking, setCancelBooking] = useState<BookingItem | null>(null);
   const [reportTarget, setReportTarget] = useState<{ id: string; name: string } | null>(null);
 
@@ -614,11 +638,11 @@ function HirerDihadiGraph({
             <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.7)', fontWeight: 700, textTransform: 'uppercase' }}>
               {t.dihadiGraph} · {t.hirerBadge}
             </div>
-            <div className="row" style={{ gap: 6, marginTop: 4 }}>
+            <div className="row wrap" style={{ gap: 6, marginTop: 4 }}>
               <Award size={19} color="#F59E0B" />
               <span style={{ fontSize: 18, fontWeight: 700 }}>
-                {hirerRating && !hirerRating.is_new && hirerRating.average_rating
-                  ? `${hirerRating.average_rating.toFixed(1)} / 5`
+                {hirerRating && hirerRating.review_count > 0 && hirerRating.average_rating
+                  ? `${Math.round(hirerRating.average_rating)} Star ${t.hirerBadge}`
                   : t.newHirer}
               </span>
             </div>
@@ -654,6 +678,7 @@ function HirerDihadiGraph({
                     onMarkComplete={() => void markComplete(bk)}
                     onCancel={() => setCancelBooking(bk)}
                     onRate={() => setRatingBooking(bk)}
+                    onViewReview={() => setViewReviewBooking(bk)}
                     onReport={() => setReportTarget({ id: bk.worker.id, name: bk.worker.display_name })}
                   />
                 ))}
@@ -728,6 +753,7 @@ function HirerDihadiGraph({
                     onMarkComplete={() => void markComplete(bk)}
                     onCancel={() => setCancelBooking(bk)}
                     onRate={() => setRatingBooking(bk)}
+                    onViewReview={() => setViewReviewBooking(bk)}
                     onReport={() => setReportTarget({ id: bk.worker.id, name: bk.worker.display_name })}
                   />
                 ))}
@@ -754,7 +780,7 @@ function HirerDihadiGraph({
                   {/* Click worker header to open Worker Graph & Recent Reviews */}
                   <div
                     className="row"
-                    style={{ gap: 10, cursor: 'pointer', alignItems: 'center' }}
+                    style={{ gap: 10, cursor: 'pointer', alignItems: 'flex-start' }}
                     onClick={() => void openWorkerGraph(app.worker_id)}
                   >
                     <UserAvatar
@@ -762,10 +788,15 @@ function HirerDihadiGraph({
                       name={app.worker?.display_name || 'Majdoor'}
                       size={44}
                     />
-                    <div style={{ flex: 1 }}>
-                      <div className="h3">{app.worker?.display_name || 'Majdoor'}</div>
-                      <div className="row wrap" style={{ gap: 5, marginTop: 3 }}>
-                        <RatingBadge rating={app.worker?.rating_summary} fallbackLabel={t.newWorker} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div className="row-between" style={{ alignItems: 'flex-start', gap: 8 }}>
+                        <div className="h3" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {app.worker?.display_name || 'Majdoor'}
+                        </div>
+                        <StatusChip status={app.status} t={t} />
+                      </div>
+                      <div className="row wrap" style={{ gap: 6, marginTop: 5 }}>
+                        <RatingBadge rating={app.worker?.rating_summary} fallbackLabel={t.newWorker} roleLabel="Majdoor" />
                         <PhoneVerifiedTag verified={Boolean(app.worker?.phone_verified)} />
                         {(app.group_size || 1) > 1 && (
                           <span className="chip chip-teal">
@@ -774,17 +805,68 @@ function HirerDihadiGraph({
                         )}
                       </div>
                     </div>
-                    <StatusChip status={app.status} t={t} />
                   </div>
 
-                  {app.worker?.phone && (
-                    <a
-                      href={`tel:${app.worker.phone}`}
-                      className="chip chip-teal"
-                      style={{ textDecoration: 'none', alignSelf: 'flex-start' }}
-                    >
-                      <Phone size={12} /> Call {app.worker.phone}
-                    </a>
+                  {(app.worker?.phone || app.booking_id) && (
+                    <div className="row wrap" style={{ gap: 8, alignItems: 'center', marginTop: 2 }}>
+                      {app.worker?.phone && (
+                        <a
+                          href={`tel:${app.worker.phone}`}
+                          className="chip"
+                          style={{
+                            textDecoration: 'none',
+                            background: '#FFF7ED',
+                            color: '#C85A17',
+                            border: '1px solid #FDBA74',
+                            fontWeight: 700,
+                            padding: '5px 12px',
+                          }}
+                        >
+                          <Phone size={12} /> Call {app.worker.phone}
+                        </a>
+                      )}
+
+                      {app.booking_id && (() => {
+                        const matchedBk = bookings.find((b) => b.id === app.booking_id);
+                        if (!matchedBk) return null;
+                        if (matchedBk.can_rate) {
+                          return (
+                            <button
+                              type="button"
+                              className="btn btn-saffron btn-sm"
+                              style={{ minHeight: 34, padding: '0 12px' }}
+                              onClick={() => {
+                                setInboxJob(null);
+                                setRatingBooking(matchedBk);
+                              }}
+                            >
+                              <Star size={14} /> {t.rateWorker}
+                            </button>
+                          );
+                        }
+                        if (matchedBk.has_rated) {
+                          return (
+                            <button
+                              type="button"
+                              className="chip chip-success"
+                              style={{
+                                border: '1px solid #BBF7D0',
+                                cursor: 'pointer',
+                                fontWeight: 700,
+                                padding: '5px 12px',
+                              }}
+                              onClick={() => {
+                                setInboxJob(null);
+                                setViewReviewBooking(matchedBk);
+                              }}
+                            >
+                              Rated ✓
+                            </button>
+                          );
+                        }
+                        return null;
+                      })()}
+                    </div>
                   )}
 
                   {app.active_counter_offer && (
@@ -842,29 +924,6 @@ function HirerDihadiGraph({
                       </button>
                     </div>
                   )}
-
-                  {app.booking_id && (() => {
-                    const matchedBk = bookings.find((b) => b.id === app.booking_id);
-                    if (!matchedBk) return null;
-                    if (matchedBk.can_rate) {
-                      return (
-                        <button
-                          type="button"
-                          className="btn btn-saffron btn-sm btn-block"
-                          onClick={() => {
-                            setInboxJob(null);
-                            setRatingBooking(matchedBk);
-                          }}
-                        >
-                          <Star size={14} /> {t.rateWorker}
-                        </button>
-                      );
-                    }
-                    if (matchedBk.has_rated) {
-                      return <span className="chip chip-success">Rated ✓</span>;
-                    }
-                    return null;
-                  })()}
                 </div>
               ))}
             </div>
@@ -875,17 +934,32 @@ function HirerDihadiGraph({
       {/* Worker Profile & Graph Box when Hirer clicks an applicant */}
       {workerInspect && (
         <BottomSheet title={workerInspect.display_name} onClose={() => setWorkerInspect(null)}>
-          <div className="card row" style={{ gap: 12, alignItems: 'center', background: 'var(--ink-900)', color: '#fff' }}>
-            <UserAvatar photoUrl={workerInspect.photo_url} name={workerInspect.display_name} size={60} />
-            <div style={{ flex: 1 }}>
-              <div className="h2" style={{ color: '#fff' }}>{workerInspect.display_name}</div>
-              <div className="small" style={{ color: 'rgba(255,255,255,0.75)' }}>{workerInspect.service_area}</div>
-              <div className="row" style={{ gap: 8, marginTop: 6 }}>
+          <div
+            className="card row"
+            style={{
+              gap: 12,
+              alignItems: 'center',
+              background: 'var(--ink-900)',
+              color: '#fff',
+              border: 'none',
+              padding: 14,
+              overflow: 'hidden',
+            }}
+          >
+            <UserAvatar photoUrl={workerInspect.photo_url} name={workerInspect.display_name} size={56} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div className="h2" style={{ color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {workerInspect.display_name}
+              </div>
+              <div className="small" style={{ color: 'rgba(255,255,255,0.75)', marginTop: 2 }}>
+                {workerInspect.service_area}
+              </div>
+              <div className="row wrap" style={{ gap: 6, marginTop: 8 }}>
                 <span className="chip chip-warning">
                   <Star size={12} fill="currentColor" />{' '}
-                  {workerInspect.rating_summary.is_new
-                    ? t.newWorker
-                    : `${workerInspect.rating_summary.average_rating?.toFixed(1)} (${workerInspect.rating_summary.review_count})`}
+                  {workerInspect.rating_summary.review_count > 0 && workerInspect.rating_summary.average_rating
+                    ? `${Math.round(workerInspect.rating_summary.average_rating)} Star ${t.majdoorBadge} (${workerInspect.rating_summary.review_count})`
+                    : t.newWorker}
                 </span>
                 <span className="chip chip-teal">
                   {workerInspect.rating_summary.completed_jobs} {t.worksDone}
@@ -937,7 +1011,29 @@ function HirerDihadiGraph({
           onClose={() => setRatingBooking(null)}
           onSubmitted={async () => {
             setRatingBooking(null);
+            invalidateAppCaches();
             onToast('Kaam Ki Rating submitted!');
+            await loadAll();
+          }}
+        />
+      )}
+
+      {viewReviewBooking && (
+        <ViewEditReviewSheet
+          bookingId={viewReviewBooking.id}
+          targetName={viewReviewBooking.worker.display_name}
+          t={t}
+          onClose={() => setViewReviewBooking(null)}
+          onUpdated={async () => {
+            setViewReviewBooking(null);
+            invalidateAppCaches();
+            onToast('Review updated!');
+            await loadAll();
+          }}
+          onDeleted={async () => {
+            setViewReviewBooking(null);
+            invalidateAppCaches();
+            onToast('Review deleted.');
             await loadAll();
           }}
         />
@@ -1062,6 +1158,7 @@ function BookingCard({
   onMarkComplete,
   onCancel,
   onRate,
+  onViewReview,
   onReport,
 }: {
   bk: BookingItem;
@@ -1072,6 +1169,7 @@ function BookingCard({
   onMarkComplete?: (code?: string) => void;
   onCancel?: () => void;
   onRate: () => void;
+  onViewReview?: () => void;
   onReport: () => void;
 }) {
   const [startOtpInput, setStartOtpInput] = useState('');
@@ -1092,17 +1190,23 @@ function BookingCard({
             {(bk.group_size || 1) > 1 ? ` · ${bk.group_size} workers` : ''}
           </div>
         </div>
-        <StatusChip status={bk.status} t={t} />
+        {bk.status === 'IN_PROGRESS' ? (
+          <span className="dig-badge">
+            <span className="dig-worker" aria-hidden="true">⛏️</span>
+            Working...
+          </span>
+        ) : (
+          <StatusChip status={bk.status} t={t} />
+        )}
       </div>
 
-      {/* Blinkit-style 3-step Live Work Sync Progress Bar */}
+      {/* Blinkit-style 3-step Work Progress Bar */}
       {bk.status !== 'CANCELLED' && (
         <div className="sync-card">
           <div className="row-between">
             <span className="small" style={{ fontWeight: 700, color: 'var(--brand-teal-dark)' }}>
-              {t.workSyncTitle}
+              🛡️ Dholakpur Security
             </span>
-            <span className="small muted" style={{ fontWeight: 600 }}>🛡️ Dholakpur Security</span>
           </div>
 
           <div className="sync-track">
@@ -1166,6 +1270,12 @@ function BookingCard({
             </div>
           )}
 
+          {bk.status === 'HIRER_MARKED_COMPLETE' && meRole === 'HIRER' && (
+            <div className="small muted" style={{ fontWeight: 600 }}>
+              Waiting for Majdoor to confirm completion to unlock Rate Worker.
+            </div>
+          )}
+
           {bk.status === 'IN_PROGRESS' && meRole === 'WORKER' && onRequestComplete && (
             <button type="button" className="btn btn-saffron btn-sm btn-block" onClick={onRequestComplete}>
               <CheckCircle2 size={15} /> Request Work Complete
@@ -1202,22 +1312,42 @@ function BookingCard({
         </div>
       )}
 
-      <div className="card" style={{ background: 'var(--brand-teal-soft)', borderColor: '#bce2db', padding: 10, gap: 4, display: 'flex', flexDirection: 'column' }}>
-        <div className="small" style={{ fontWeight: 700, color: '#084f44' }}>
+      <div className="card" style={{ background: '#FFF7ED', borderColor: '#FED7AA', padding: 10, gap: 6, display: 'flex', flexDirection: 'column' }}>
+        <div className="small" style={{ fontWeight: 700, color: '#9A3412' }}>
           <MapPin size={13} style={{ verticalAlign: 'middle' }} /> {bk.exact_address || bk.approximate_area}
         </div>
         {counterparty.phone && (
           <a
             href={`tel:${counterparty.phone}`}
-            className="btn btn-primary btn-sm"
-            style={{ alignSelf: 'flex-start', minHeight: 36 }}
+            className="btn btn-sm"
+            style={{
+              alignSelf: 'flex-start',
+              maxWidth: '100%',
+              minHeight: 42,
+              padding: '8px 14px',
+              background: '#C85A17',
+              color: '#FFFFFF',
+              border: 'none',
+              borderRadius: 10,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 10,
+              textAlign: 'left',
+              lineHeight: 1.25,
+            }}
           >
-            <Phone size={14} /> Call {counterparty.display_name}: {counterparty.phone}
+            <Phone size={16} style={{ flexShrink: 0 }} />
+            <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+              <span style={{ fontSize: 11.5, fontWeight: 600, opacity: 0.92, wordBreak: 'break-word' }}>
+                Call {counterparty.display_name}
+              </span>
+              <span style={{ fontSize: 13.5, fontWeight: 700, letterSpacing: '0.01em', whiteSpace: 'nowrap' }}>
+                {counterparty.phone}
+              </span>
+            </span>
           </a>
         )}
       </div>
-
-      <DirectPayNotice text={bk.cancellation_rules} />
 
       <div className="row wrap" style={{ gap: 8 }}>
         {bk.can_rate && (
@@ -1225,7 +1355,21 @@ function BookingCard({
             <Star size={15} /> {meRole === 'HIRER' ? t.rateWorker : t.kaamKiRating}
           </button>
         )}
-        {bk.has_rated && <span className="chip chip-success">Rated ✓</span>}
+        {bk.has_rated && (
+          <button
+            type="button"
+            className="chip chip-success"
+            style={{
+              border: '1px solid #BBF7D0',
+              cursor: 'pointer',
+              fontWeight: 700,
+              padding: '5px 12px',
+            }}
+            onClick={() => onViewReview?.()}
+          >
+            Rated ✓
+          </button>
+        )}
         {['CONFIRMED', 'IN_PROGRESS'].includes(bk.status) && onCancel && (
           <button type="button" className="btn btn-secondary btn-sm" onClick={onCancel}>
             {t.cancel}
@@ -1457,6 +1601,281 @@ function RatingSheet({
           {busy ? t.loading : 'Submit Rating'}
         </button>
       </form>
+    </BottomSheet>
+  );
+}
+
+interface MyReviewData {
+  id: string;
+  booking_id: string;
+  rating: number;
+  tags: string[];
+  comment: string;
+  created_at: string | null;
+  updated_at: string | null;
+  can_edit: boolean;
+  can_delete: boolean;
+}
+
+function ViewEditReviewSheet({
+  bookingId,
+  targetName,
+  t,
+  onClose,
+  onUpdated,
+  onDeleted,
+}: {
+  bookingId: string;
+  targetName: string;
+  t: Translations;
+  onClose: () => void;
+  onUpdated: () => Promise<void>;
+  onDeleted: () => Promise<void>;
+}) {
+  const [loading, setLoading] = useState(true);
+  const [review, setReview] = useState<MyReviewData | null>(null);
+  const [stars, setStars] = useState(5);
+  const [tags, setTags] = useState<string[]>([]);
+  const [comment, setComment] = useState('');
+  const [mode, setMode] = useState<'view' | 'edit' | 'confirm_delete'>('view');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadReview = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await apiFetch<MyReviewData>(`/bookings/${bookingId}/my-review`);
+      setReview(data);
+      setStars(data.rating);
+      setTags(data.tags || []);
+      setComment(data.comment || '');
+      setMode('view');
+    } catch (err: any) {
+      setReview(null);
+      setError(err.message || 'Could not load your review.');
+    } finally {
+      setLoading(false);
+    }
+  }, [bookingId]);
+
+  useEffect(() => {
+    void loadReview();
+  }, [loadReview]);
+
+  function toggleTag(tag: string) {
+    setTags((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
+  }
+
+  async function saveChanges(e: React.FormEvent) {
+    e.preventDefault();
+    if (!review?.can_edit) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await apiFetch<MyReviewData>(`/bookings/${bookingId}/reviews`, {
+        method: 'PATCH',
+        body: JSON.stringify({ rating: stars, tags, comment: comment.trim() || undefined }),
+      });
+      setReview(updated);
+      setStars(updated.rating);
+      setTags(updated.tags || []);
+      setComment(updated.comment || '');
+      setMode('view');
+      await onUpdated();
+    } catch (err: any) {
+      setError(err.message || 'Could not update review.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmDelete() {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch(`/bookings/${bookingId}/reviews`, { method: 'DELETE' });
+      await onDeleted();
+    } catch (err: any) {
+      setError(err.message || 'Could not delete review.');
+      setMode('view');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <BottomSheet title={`Your Review · ${targetName}`} onClose={onClose}>
+      {loading ? (
+        <div className="small muted">{t.loading}</div>
+      ) : !review ? (
+        <div className="col" style={{ gap: 12 }}>
+          <ErrorBanner message={error || 'Could not load your review.'} onRetry={() => void loadReview()} />
+        </div>
+      ) : mode === 'edit' ? (
+        <form onSubmit={saveChanges} className="col" style={{ gap: 14 }}>
+          {error && <ErrorBanner message={error} />}
+
+          <div className="row" style={{ justifyContent: 'center', gap: 10 }}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                disabled={busy}
+                onClick={() => setStars(n)}
+                aria-label={`${n} stars`}
+                style={{ border: 'none', background: 'transparent', cursor: 'pointer', padding: 6 }}
+              >
+                <Star
+                  size={34}
+                  color={n <= stars ? '#C85A17' : '#CBD5E1'}
+                  fill={n <= stars ? '#C85A17' : 'none'}
+                />
+              </button>
+            ))}
+          </div>
+
+          <div className="row wrap" style={{ gap: 8 }}>
+            {REVIEW_TAGS.map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                disabled={busy}
+                className={`select-chip ${tags.includes(tag) ? 'selected' : ''}`}
+                onClick={() => toggleTag(tag)}
+              >
+                {tag}
+              </button>
+            ))}
+          </div>
+
+          <div className="field">
+            <label htmlFor="edit-rev-comment">Edit your review</label>
+            <textarea
+              id="edit-rev-comment"
+              className="textarea"
+              maxLength={500}
+              autoFocus
+              placeholder="Write your review..."
+              value={comment}
+              onChange={(e) => setComment(e.target.value)}
+            />
+          </div>
+
+          <div className="grid-2">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={busy}
+              onClick={() => {
+                setStars(review.rating);
+                setTags(review.tags || []);
+                setComment(review.comment || '');
+                setError(null);
+                setMode('view');
+              }}
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+              {busy ? t.loading : 'Save'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="col" style={{ gap: 14 }}>
+          {error && <ErrorBanner message={error} />}
+
+          <div className="card col" style={{ gap: 10, background: '#fdfcf9', borderColor: '#e7e2d6' }}>
+            <div className="row-between" style={{ alignItems: 'center' }}>
+              <div className="row" style={{ gap: 4 }}>
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <Star
+                    key={n}
+                    size={22}
+                    color={n <= review.rating ? '#C85A17' : '#CBD5E1'}
+                    fill={n <= review.rating ? '#C85A17' : 'none'}
+                  />
+                ))}
+              </div>
+              <span className="chip chip-warning">{review.rating} / 5</span>
+            </div>
+
+            {review.tags && review.tags.length > 0 && (
+              <div className="row wrap" style={{ gap: 6 }}>
+                {review.tags.map((tg) => (
+                  <span key={tg} className="chip chip-neutral" style={{ fontSize: 11.5 }}>{tg}</span>
+                ))}
+              </div>
+            )}
+
+            <p style={{ margin: 0, fontSize: 14.5, color: review.comment ? 'var(--ink-900)' : 'var(--ink-500)', whiteSpace: 'pre-line' }}>
+              {review.comment ? `“${review.comment}”` : 'No written comment.'}
+            </p>
+          </div>
+
+          {!review.can_edit && (
+            <div className="small muted">
+              Edit window (24h) has ended. You can still delete this review.
+            </div>
+          )}
+
+          {mode === 'confirm_delete' ? (
+            <div
+              className="card col"
+              style={{ gap: 10, background: '#FEF2F2', borderColor: '#FECACA', padding: 12 }}
+            >
+              <div className="small" style={{ color: '#991B1B', fontWeight: 700 }}>
+                Are you sure you want to delete this review?
+              </div>
+              <div className="grid-2">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy}
+                  onClick={() => setMode('view')}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  disabled={busy}
+                  onClick={() => void confirmDelete()}
+                >
+                  {busy ? 'Deleting...' : 'Yes'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
+              {review.can_edit && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy}
+                  onClick={() => {
+                    setStars(review.rating);
+                    setTags(review.tags || []);
+                    setComment(review.comment || '');
+                    setMode('edit');
+                  }}
+                >
+                  <Edit3 size={14} /> Edit
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={busy}
+                onClick={() => setMode('confirm_delete')}
+              >
+                Delete
+              </button>
+            </div>
+          )}
+        </div>
+      )}
     </BottomSheet>
   );
 }
