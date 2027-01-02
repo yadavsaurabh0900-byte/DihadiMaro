@@ -5,10 +5,10 @@ const config: CapacitorConfig = {
   appName: 'DihadiMaro',
   webDir: 'dist',
   server: {
-    androidScheme: 'http',
+    androidScheme: 'https',
   },
   android: {
-    allowMixedContent: true,
+    allowMixedContent: false,
   },
 };
 
